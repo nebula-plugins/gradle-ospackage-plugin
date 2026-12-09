@@ -68,7 +68,8 @@ abstract class Deb extends SystemPackagingTask {
 
     @Override
     AbstractPackagingCopyAction createCopyAction() {
-        return new DebCopyAction(this, new File(projectLayout.buildDirectory.getAsFile().get(), "debian"))
+        // staging dir must be unique per task: tasks of one project may run in parallel
+        return new DebCopyAction(this, new File(getTemporaryDir(), "debian"))
     }
 
     @Override

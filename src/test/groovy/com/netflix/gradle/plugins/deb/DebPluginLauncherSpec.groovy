@@ -37,6 +37,38 @@ class DebPluginLauncherSpec extends BaseIntegrationTestKitSpec {
         control['./control-extra'].contains('legacy control')
     }
 
+    def 'two deb tasks in one project run in parallel with the configuration cache keep their own control files'() {
+        given:
+        writeHelloWorld('nebula.test')
+        buildFile << '''
+            plugins {
+                id 'com.netflix.nebula.ospackage'
+            }
+            ['amd64', 'arm64'].each { a ->
+                tasks.register("build_${a}", com.netflix.gradle.plugins.deb.Deb) {
+                    packageName = 'multi-arch'
+                    version = '1.0.0'
+                    arch = a
+                    destinationDirectory = layout.buildDirectory.dir("d/${a}")
+                    from('src')
+                }
+            }
+        '''.stripIndent()
+
+        when:
+        def result = runTasks('build_amd64', 'build_arm64', '--configuration-cache', '--parallel',
+                '-Dorg.gradle.configuration-cache.parallel=true')
+
+        then:
+        result.task(':build_amd64').outcome == TaskOutcome.SUCCESS
+        result.task(':build_arm64').outcome == TaskOutcome.SUCCESS
+        ['amd64', 'arm64'].each { a ->
+            def deb = new File(projectDir, "build/d/${a}").listFiles().find { it.name.endsWith('.deb') }
+            assert deb.name.contains("_${a}.deb")
+            assert new Scanner(deb).getHeaderEntry('Architecture') == a
+        }
+    }
+
     def 'legacy dependency changes made before packaging appear in the deb'() {
         given:
         writeHelloWorld('nebula.test')
