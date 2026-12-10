@@ -12,6 +12,7 @@ class DebFileVisitorStrategy {
     protected final List<DataProducer> dataProducers
     protected final List<DebCopyAction.InstallDir> installDirs
     private final Set<Tuple2<String, String>> links = new LinkedHashSet<>()
+    private final ParentSymlinkResolver parentSymlinks = new ParentSymlinkResolver()
 
     DebFileVisitorStrategy(List<DataProducer> dataProducers, List<DebCopyAction.InstallDir> installDirs) {
         this.dataProducers = dataProducers
@@ -21,7 +22,7 @@ class DebFileVisitorStrategy {
     void addFile(FileCopyDetails details, File source, String user, int uid, String group, int gid, int mode) {
         try {
             File file = details.file
-            File parentLink = JavaNIOUtils.parentSymbolicLink(file)
+            File parentLink = parentSymlinks.findParent(file)
             if (parentLink != null) {
                 def link = relativizeSymlink(details, parentLink)
                 if (link != null) {
@@ -53,7 +54,7 @@ class DebFileVisitorStrategy {
                     return
                 }
             }
-            if (JavaNIOUtils.parentSymbolicLink(file) == null) {
+            if (parentSymlinks.findParent(file) == null) {
                 addProducerDirectoryAndInstallDir(details, user, uid, group, gid, mode)
             }
         }

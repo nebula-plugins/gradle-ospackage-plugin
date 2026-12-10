@@ -26,6 +26,7 @@ import org.redline_rpm.header.Flags
 import spock.lang.Issue
 import spock.lang.Unroll
 
+import java.nio.file.Files
 import java.nio.file.Path
 
 class DebPluginTest extends ProjectSpec {
@@ -1411,6 +1412,52 @@ class DebPluginTest extends ProjectSpec {
         def packagedSymlink = scan.getEntry('./target/source')
         packagedSymlink.isSymbolicLink()
         packagedSymlink.linkName == '../source'
+    }
+
+    def 'directory symlink results are scoped to each packaging execution'() {
+        given:
+        File packageDir = project.file('package')
+        File alias = new File(packageDir, 'alias')
+        File target = new File(packageDir, 'target')
+        alias.mkdirs()
+        target.mkdirs()
+        File original = new File(alias, 'original.txt')
+        original.text = 'original'
+        new File(target, 'replacement.txt').text = 'replacement'
+        project.apply plugin: 'com.netflix.nebula.deb'
+        Deb debTask = project.task([type: Deb], 'buildDeb', {
+            from 'package'
+        })
+
+        when:
+        debTask.copy()
+
+        then:
+        new Scanner(debTask.archiveFile.get().asFile).getEntry('./alias/original.txt').isFile()
+
+        when:
+        Files.delete(original.toPath())
+        Files.delete(alias.toPath())
+        Files.createSymbolicLink(alias.toPath(), Path.of('target'))
+        debTask.copy()
+        def linked = new Scanner(debTask.archiveFile.get().asFile)
+
+        then:
+        linked.getEntry('./alias').isSymbolicLink()
+        linked.getEntry('./alias').linkName == 'target'
+        linked.getEntry('./target/replacement.txt').isFile()
+        !linked.dataContents.keySet().any { it.name.startsWith('./alias/') }
+
+        when:
+        Files.delete(alias.toPath())
+        alias.mkdirs()
+        new File(alias, 'new.txt').text = 'new'
+        debTask.copy()
+        def restored = new Scanner(debTask.archiveFile.get().asFile)
+
+        then:
+        restored.getEntry('./alias/').isDirectory()
+        restored.getEntry('./alias/new.txt').isFile()
     }
 
     @Issue("https://github.com/nebula-plugins/gradle-ospackage-plugin/issues/321")

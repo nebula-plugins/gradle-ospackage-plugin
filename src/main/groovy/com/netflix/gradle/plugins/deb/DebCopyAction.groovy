@@ -138,18 +138,8 @@ class DebCopyAction extends AbstractPackagingCopyAction<Deb> {
         Integer gid = (Integer) lookup(specToLookAt, 'gid') ?: task.gid ?: 0
 
         Integer explicitMode = FilePermissionUtil.getFileMode(specToLookAt)
-        int workaroundMode = FilePermissionUtil.getUnixPermission(fileDetails)
-        
-        logger.debug("File: ${fileDetails.relativePath.pathString}, explicitMode: ${explicitMode}, workaroundMode: ${workaroundMode}")
-        
-        int fileMode
-        if (explicitMode != null) {
-            fileMode = explicitMode
-            logger.debug("Using explicit permissions: ${explicitMode}")
-        } else {
-            fileMode = workaroundMode
-            logger.debug("No explicit permissions, using workaround: ${workaroundMode}")
-        }
+        int fileMode = explicitMode != null ? explicitMode : FilePermissionUtil.getUnixPermission(fileDetails)
+        logger.debug('File: {}, explicitMode: {}, fileMode: {}', fileDetails.relativePath.pathString, explicitMode, fileMode)
 
         debFileVisitorStrategy.addFile(fileDetails, inputFile, user, uid, group, gid, fileMode)
     }
