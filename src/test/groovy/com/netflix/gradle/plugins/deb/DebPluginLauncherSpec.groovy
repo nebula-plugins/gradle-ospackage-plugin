@@ -69,6 +69,42 @@ class DebPluginLauncherSpec extends BaseIntegrationTestKitSpec {
         }
     }
 
+    @Unroll
+    def 'filtered payload #payloadPath does not collide with debian control staging'() {
+        given:
+        file("payload/${payloadPath}").text = 'payload @value@'
+        buildFile << '''
+            plugins {
+                id 'com.netflix.nebula.ospackage'
+            }
+            version = '1.0.0'
+            tasks.named('buildDeb') {
+                packageName = 'filtered-payload'
+                preInstall 'echo generated preinst'
+                from('payload') {
+                    filter(org.apache.tools.ant.filters.ReplaceTokens, tokens: [value: 'expected'])
+                }
+            }
+        '''.stripIndent()
+
+        when:
+        def first = runTasks('buildDeb', '--configuration-cache', '--rerun-tasks')
+        def second = runTasks('buildDeb', '--configuration-cache', '--rerun-tasks')
+
+        then:
+        first.task(':buildDeb').outcome == TaskOutcome.SUCCESS
+        second.task(':buildDeb').outcome == TaskOutcome.SUCCESS
+        second.output.contains('Configuration cache entry reused')
+        def deb = new File(projectDir, 'build/distributions').listFiles().find { it.name.endsWith('.deb') }
+        def scan = new Scanner(deb, new File(projectDir, 'extracted'))
+        scan.getEntryFile("./${payloadPath}").text == 'payload expected'
+        scan.getHeaderEntry('Package') == 'filtered-payload'
+        scan.controlContents['./preinst'].contains('echo generated preinst')
+
+        where:
+        payloadPath << ['debian', 'debian/control', 'debian/preinst']
+    }
+
     def 'legacy dependency changes made before packaging appear in the deb'() {
         given:
         writeHelloWorld('nebula.test')
