@@ -8,8 +8,11 @@ detection when explicit permissions already determine the packaged mode.
 
 - `ParentSymlinkResolver` is package-private and belongs to one
   `DebFileVisitorStrategy`. It remembers both the nearest symbolic-link parent
-  and the absence of one. Paths retain their original lexical spelling; resolving
-  canonical paths here would hide symbolic links.
+  and the absence of one in a `Map<File, Optional<File>>`. An absent key means
+  unvisited, an empty value means no symbolic-link ancestor, and a present value
+  identifies the nearest one. A cache hit requires one map lookup. Paths retain
+  their original lexical spelling; resolving canonical paths here would hide
+  symbolic links.
 - Each packaging execution creates a new visitor and resolver. Nothing is cached
   statically or across tasks. As with the copy operation itself, input filesystem
   structure is expected to remain stable while the action executes.
@@ -22,11 +25,60 @@ detection when explicit permissions already determine the packaged mode.
   The existing `JavaNIOUtils.parentSymbolicLink` method remains available to other
   callers.
 
-## Local measurements
+## Final cache comparison
+
+After replacing the initial nullable-value cache with `Optional<File>`, all
+focused tests and local performance checks were repeated. This change makes
+cached absence explicit; it is retained for clarity rather than a measured
+performance benefit.
+
+The comparison used the same environment, actual `Deb` task, fixed payloads, and
+instrumentation described below, with two warmups and **seven** measured
+executions per case. Each case used a fresh single-use daemon. Saved plugin JARs
+isolated the original implementation (`5d7cf74`), initial nullable cache
+(`827f493`), and final Optional cache. JFR, configuration caching, and build
+caching were disabled; cases ran serially with one worker.
+
+| Fixture | Original median action | Nullable-cache median action | Optional-cache median action |
+| --- | ---: | ---: | ---: |
+| Small files, default permissions | 1.545 s | 1.385 s | 1.281 s |
+| Small files, explicit permissions | 1.497 s | 1.194 s | 1.219 s |
+| JARs, default permissions | Not rerun in this batch | 3.541 s | 3.581 s |
+
+The nullable and Optional columns both include the lazy permission fallback;
+their only source difference is the cache representation and lookup. The
+original implementation includes neither optimization.
+
+| Fixture | Nullable-cache median traversal | Optional-cache median traversal | Nullable action range | Optional action range |
+| --- | ---: | ---: | ---: | ---: |
+| Small files, default permissions | 0.729 s | 0.680 s | 1.220–2.258 s | 1.236–2.209 s |
+| Small files, explicit permissions | 0.543 s | 0.553 s | 1.158–2.076 s | 1.115–2.057 s |
+| JARs, default permissions | 0.022 s | 0.022 s | 3.443–3.671 s | 3.516–4.041 s |
+
+A final nullable-cache repeat for default small files had a 1.329-second action
+median and a 0.684-second traversal median. The small-file runs repeatedly
+alternated between faster and slower observations; all measured observations
+are included. Ranges overlap substantially. Optional was about 2.1% slower by
+action median in the explicit-permissions case and 1.1% slower for JARs, while
+the default small-file median was lower. JAR traversal stayed near 22 ms and
+median process CPU time was essentially unchanged (3.445 vs 3.443 seconds).
+These results show no clear performance regression or meaningful speedup
+attributable to Optional. They do not establish production CI savings.
+
+Cases ran in this order: nullable default, Optional default, original default,
+original explicit, Optional explicit, nullable explicit, nullable JARs, Optional
+JARs, nullable default repeat. Raw results are in `optional-summary.json` and
+`results/<variant>-<scenario>/run-N.json` under the local harness directory below.
+The final measured archives for all nine cases passed payload and normalized
+archive comparisons within each fixture.
+
+## Initial measurements (nullable cache)
 
 Measured on December 10, 2026, using Gradle 9.5.1, Oracle JDK 21.0.2, macOS ARM64,
 and jdeb 1.14. The baseline plugin was built from commit `5d7cf74`; the candidate
-was built from this branch's source changes. Saved plugin JARs isolated the two
+used the initial nullable-value cache and lazy permission fallback, subsequently
+committed as `827f493`. This table predates the Optional change and is a separate
+measurement batch from the comparison above. Saved plugin JARs isolated the
 versions from subsequent builds.
 
 The benchmark used the actual `Deb` task, with a delegating copy action recording
@@ -66,13 +118,14 @@ not included in these results.
 
 ## Correctness checks
 
-- All 61 `DebPluginTest` cases and four resolver tests passed. Coverage includes
+- All 61 `DebPluginTest` cases and four resolver tests passed again after the
+  Optional change. Coverage includes
   executable-bit fallback, explicit permissions, file filters, relative and
   absolute symlinks, and links outside the copied root.
 - A new packaging regression reuses a task while an input directory changes to a
   symlink and back to a directory. It checks that cached ancestry does not leak
   into a subsequent execution.
-- Configuration-cache tests passed on Gradle 8.6, 9.5.1, and 9.8.2, including
+- Four configuration-cache cases passed again on Gradle 8.6, 9.5.1, and 9.8.2, including
   changing only copy-spec metadata and checking that unchanged metadata remains
   up to date.
 - Archive validation compares every benchmark payload file with its source hash
