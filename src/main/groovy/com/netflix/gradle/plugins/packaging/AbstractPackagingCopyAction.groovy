@@ -77,7 +77,9 @@ abstract class AbstractPackagingCopyAction<T extends SystemPackagingTask> implem
     void startVisit(CopyAction action) {
         // Delay reading destinationDir until we start executing
         task.setDuplicatesStrategy(DuplicatesStrategy.INCLUDE)
-        tempDir = task.getTemporaryDir()
+        // Keep payload paths separate from task-specific packaging metadata.
+        tempDir = new File(task.getTemporaryDir(), 'filtered')
+        tempDir.mkdirs()
 
     }
 

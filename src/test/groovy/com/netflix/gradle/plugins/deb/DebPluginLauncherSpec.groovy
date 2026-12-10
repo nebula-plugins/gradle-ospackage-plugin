@@ -37,6 +37,74 @@ class DebPluginLauncherSpec extends BaseIntegrationTestKitSpec {
         control['./control-extra'].contains('legacy control')
     }
 
+    def 'two deb tasks in one project run in parallel with the configuration cache keep their own control files'() {
+        given:
+        writeHelloWorld('nebula.test')
+        buildFile << '''
+            plugins {
+                id 'com.netflix.nebula.ospackage'
+            }
+            ['amd64', 'arm64'].each { a ->
+                tasks.register("build_${a}", com.netflix.gradle.plugins.deb.Deb) {
+                    packageName = 'multi-arch'
+                    version = '1.0.0'
+                    arch = a
+                    destinationDirectory = layout.buildDirectory.dir("d/${a}")
+                    from('src')
+                }
+            }
+        '''.stripIndent()
+
+        when:
+        def result = runTasks('build_amd64', 'build_arm64', '--configuration-cache', '--parallel',
+                '-Dorg.gradle.configuration-cache.parallel=true')
+
+        then:
+        result.task(':build_amd64').outcome == TaskOutcome.SUCCESS
+        result.task(':build_arm64').outcome == TaskOutcome.SUCCESS
+        ['amd64', 'arm64'].each { a ->
+            def deb = new File(projectDir, "build/d/${a}").listFiles().find { it.name.endsWith('.deb') }
+            assert deb.name.contains("_${a}.deb")
+            assert new Scanner(deb).getHeaderEntry('Architecture') == a
+        }
+    }
+
+    @Unroll
+    def 'filtered payload #payloadPath does not collide with debian control staging'() {
+        given:
+        file("payload/${payloadPath}").text = 'payload @value@'
+        buildFile << '''
+            plugins {
+                id 'com.netflix.nebula.ospackage'
+            }
+            version = '1.0.0'
+            tasks.named('buildDeb') {
+                packageName = 'filtered-payload'
+                preInstall 'echo generated preinst'
+                from('payload') {
+                    filter(org.apache.tools.ant.filters.ReplaceTokens, tokens: [value: 'expected'])
+                }
+            }
+        '''.stripIndent()
+
+        when:
+        def first = runTasks('buildDeb', '--configuration-cache', '--rerun-tasks')
+        def second = runTasks('buildDeb', '--configuration-cache', '--rerun-tasks')
+
+        then:
+        first.task(':buildDeb').outcome == TaskOutcome.SUCCESS
+        second.task(':buildDeb').outcome == TaskOutcome.SUCCESS
+        second.output.contains('Configuration cache entry reused')
+        def deb = new File(projectDir, 'build/distributions').listFiles().find { it.name.endsWith('.deb') }
+        def scan = new Scanner(deb, new File(projectDir, 'extracted'))
+        scan.getEntryFile("./${payloadPath}").text == 'payload expected'
+        scan.getHeaderEntry('Package') == 'filtered-payload'
+        scan.controlContents['./preinst'].contains('echo generated preinst')
+
+        where:
+        payloadPath << ['debian', 'debian/control', 'debian/preinst']
+    }
+
     def 'legacy dependency changes made before packaging appear in the deb'() {
         given:
         writeHelloWorld('nebula.test')
